@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.qa/
+.sites-runtime/
+.pnpm-store/
+*.log
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+Anzeigenerfassung-*.zip

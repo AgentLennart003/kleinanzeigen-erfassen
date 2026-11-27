@@ -1,0 +1,200 @@
+export interface Article {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  revision: number
+  photos: Blob[]
+  audio: Blob | null
+}
+
+export type ArticleRef = Pick<Article, 'id' | 'revision'>
+
+type StoredMedia = Blob | { mime: string; data: ArrayBuffer }
+type StoredArticle = Omit<Article, 'photos' | 'audio'> & { photos: StoredMedia[]; audio: StoredMedia | null }
+
+function readMedia(media: StoredMedia): Blob {
+  return 'mime' in media ? new Blob([media.data], { type: media.mime }) : media
+}
+
+function readArticle(article: StoredArticle): Article {
+  return { ...article, photos: article.photos.map(readMedia), audio: article.audio ? readMedia(article.audio) : null }
+}
+
+async function storeAsBytes(article: Article): Promise<StoredArticle> {
+  async function encode(blob: Blob) {
+    return { mime: blob.type, data: await blob.arrayBuffer() }
+  }
+  // Finish all Blob reads before opening the IndexedDB transaction.
+  const photos = []
+  for (const photo of article.photos) photos.push(await encode(photo))
+  return { ...article, photos, audio: article.audio ? await encode(article.audio) : null }
+}
+
+const databaseName = 'anzeigenerfassung'
+const storeName = 'artikel'
+
+export function newArticle(): Article {
+  const now = new Date().toISOString()
+  return {
+    id: crypto.randomUUID(),
+    title: '',
+    createdAt: now,
+    updatedAt: now,
+    revision: 0,
+    photos: [],
+    audio: null,
+  }
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error('Dieser Browser stellt keinen lokalen Artikelspeicher bereit.'))
+      return
+    }
+    const request = indexedDB.open(databaseName, 1)
+    let blocked = false
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(storeName, { keyPath: 'id' })
+    }
+    request.onblocked = () => {
+      blocked = true
+      reject(new Error('Bitte schließe andere geöffnete Fenster der App und versuche es erneut.'))
+    }
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => db.close()
+      if (blocked) db.close()
+      else resolve(db)
+    }
+  })
+}
+
+// Submit related requests inside IndexedDB event callbacks so Safari keeps
+// the transaction active. Report success only after the complete event.
+async function transaction<T>(
+  mode: IDBTransactionMode,
+  submit: (store: IDBObjectStore, result: (value: T) => void, fail: (cause: Error) => void) => void,
+): Promise<T> {
+  const db = await openDatabase()
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(storeName, mode)
+      let value: T
+      let failure: Error | undefined
+      tx.oncomplete = () => resolve(value)
+      tx.onabort = () => {
+        const error = failure ?? tx.error
+        reject(error?.name === 'QuotaExceededError'
+          ? new Error('Der Gerätespeicher ist voll. Bitte schaffe Speicherplatz und speichere erneut.')
+          : error ?? new Error('Der lokale Speichervorgang wurde abgebrochen.'))
+      }
+      const fail = (cause: Error) => {
+        failure = cause
+        tx.abort()
+      }
+      try {
+        submit(tx.objectStore(storeName), (next) => { value = next }, fail)
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error('Der lokale Speicher ist nicht verfügbar.'))
+      }
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export async function listArticles(): Promise<Article[]> {
+  const articles = await transaction<StoredArticle[]>('readonly', (store, result) => {
+    const request = store.getAll()
+    request.onsuccess = () => result(request.result)
+  })
+  return articles.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(readArticle)
+}
+
+let persistenceRequested = false
+
+async function requestPersistentStorage(): Promise<void> {
+  if (persistenceRequested) return
+  persistenceRequested = true
+  try {
+    await globalThis.navigator?.storage?.persist?.()
+  } catch {
+    // IndexedDB still works when the browser declines persistent storage.
+  }
+}
+
+function writeArticle(candidate: StoredArticle): Promise<StoredArticle> {
+  return transaction<StoredArticle>('readwrite', (store, result, fail) => {
+    const request = store.get(candidate.id)
+    request.onsuccess = () => {
+      const current: StoredArticle | undefined = request.result
+      if (candidate.revision !== (current?.revision ?? 0)) {
+        fail(new Error('Dieser Artikel wurde inzwischen geändert oder gelöscht. Bitte öffne ihn erneut.'))
+        return
+      }
+      const next: StoredArticle = {
+        ...candidate,
+        createdAt: current?.createdAt ?? candidate.createdAt,
+        updatedAt: new Date().toISOString(),
+        revision: candidate.revision + 1,
+      }
+      try {
+        const write = store.put(next)
+        write.onsuccess = () => result(next)
+        write.onerror = () => fail(write.error ?? new Error('Der Artikel konnte nicht gespeichert werden.'))
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error('Der Artikel konnte nicht gespeichert werden.'))
+      }
+    }
+  })
+}
+
+// Some WebKit storage implementations accept structured data but fail to
+// persist Blob objects. Prefer native, disk-backed Blobs when supported.
+let useByteStorage = false
+
+export async function saveArticle(article: Article): Promise<Article> {
+  const title = article.title.trim()
+  if (!title) throw new Error('Bitte gib einen Arbeitstitel ein.')
+  const candidate = { ...article, title, photos: [...article.photos] }
+  let saved: StoredArticle
+  if (useByteStorage) {
+    saved = await writeArticle(await storeAsBytes(candidate))
+  } else {
+    try {
+      saved = await writeArticle(candidate)
+    } catch (error) {
+      const mediaPresent = candidate.photos.length > 0 || candidate.audio !== null
+      if (!mediaPresent || !(error instanceof Error) || !['UnknownError', 'DataCloneError'].includes(error.name)) throw error
+      saved = await writeArticle(await storeAsBytes(candidate))
+      useByteStorage = true
+    }
+  }
+  void requestPersistentStorage()
+  return { ...saved, photos: candidate.photos, audio: candidate.audio }
+}
+
+export function deleteExportedArticles(refs: ArticleRef[]): Promise<number> {
+  const versions = new Map(refs.map(({ id, revision }) => [id, revision]))
+  return transaction('readwrite', (store, result) => {
+    let deleted = 0
+    result(deleted)
+    for (const [id, revision] of versions) {
+      const request = store.get(id)
+      request.onsuccess = () => {
+        const article: Article | undefined = request.result
+        if (article && article.revision === revision) {
+          store.delete(id)
+          result(++deleted)
+        }
+      }
+    }
+  })
+}
+
+export async function deleteArticle(ref: ArticleRef): Promise<boolean> {
+  return (await deleteExportedArticles([ref])) === 1
+}
