@@ -51,6 +51,14 @@ async function download() {
   await act(async () => (anchor as HTMLAnchorElement).click())
 }
 
+it('bietet den ZIP-Download auch bei verfügbarer Dateifreigabe als erste Aktion an', async () => {
+  await open()
+  const actions = host.querySelector('.dialog-actions')!
+  expect(actions.firstElementChild?.getAttribute('download')).toBe(file.name)
+  expect(actions.firstElementChild?.classList.contains('primary')).toBe(true)
+  expect(button('ZIP teilen').classList.contains('secondary')).toBe(true)
+})
+
 it('öffnet nach abgebrochenem Teilen keine Löschbestätigung', async () => {
   share.mockRejectedValue(new DOMException('Abgebrochen', 'AbortError'))
   await open()

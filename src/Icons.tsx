@@ -1,6 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
+  play: <path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none"/>,
+  pause: <><path d="M8 5v14m8-14v14" strokeWidth="4"/></>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01" strokeWidth="2"/></>,
   box: <><path d="m3 7 9-5 9 5v10l-9 5-9-5Z"/><path d="m3 7 9 5 9-5M12 12v10M7.5 4.5l9 5"/></>,
   layers: <><path d="m2.5 8 9.5-5 9.5 5-9.5 5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
   image: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.2" cy="8.2" r="1.4"/><path d="m3.5 17 5-5 3.5 3.5 4.5-6 4.5 6"/></>,

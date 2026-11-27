@@ -56,15 +56,18 @@ async function appendBlob(zip: Zip, path: string, blob: Blob): Promise<void> {
 
 export async function createExport(articles: readonly Article[]): Promise<ArticleExport> {
   if (!articles.length) throw new Error('Es sind keine Artikel zum Exportieren vorhanden.')
-  const snapshot = articles.map((article) => ({ ...article, photos: [...article.photos] }))
+  const snapshot = articles.map((article) => ({
+    ...article, photos: [...article.photos], recordings: article.recordings.map(clip => ({ ...clip })),
+  }))
   const refs = snapshot.map(({ id, revision }) => ({ id, revision }))
   const parts: Blob[] = []
   let byteCount = 0
   let entryCount = 0
   const tooLarge = 'Dieses Archiv überschreitet die Größenbegrenzung des ZIP-Formats.'
   for (const article of snapshot) {
-    entryCount += 1 + article.photos.length + (article.audio ? 1 : 0)
-    byteCount += article.photos.reduce((total, photo) => total + photo.size, article.audio?.size ?? 0)
+    entryCount += 1 + article.photos.length + article.recordings.length
+    for (const photo of article.photos) byteCount += photo.size
+    for (const clip of article.recordings) byteCount += clip.blob.size
   }
   if (byteCount >= zipLimit || entryCount >= 65535) throw new Error(tooLarge)
 
@@ -85,16 +88,20 @@ export async function createExport(articles: readonly Article[]): Promise<Articl
       await appendBlob(zip, folder + fileName, photo)
       fotos.push(fileName)
     }
-    const sprachaufnahme = article.audio ? 'sprachaufnahme.' + extension(article.audio) : null
-    if (article.audio && sprachaufnahme) {
-      await appendBlob(zip, folder + sprachaufnahme, article.audio)
+    const sprachaufnahmen: string[] = []
+    for (const [clipIndex, clip] of article.recordings.entries()) {
+      const fileName = 'sprachaufnahme-' + String(clipIndex + 1).padStart(2, '0') + '.' + extension(clip.blob)
+      await appendBlob(zip, folder + fileName, clip.blob)
+      sprachaufnahmen.push(fileName)
     }
     const manifest = {
       id: article.id,
       arbeitstitel: article.title,
       erstellungsdatum: article.createdAt,
       fotos,
-      sprachaufnahme,
+      sprachaufnahmen,
+      // Preserve the single-file reference for readers of the original format.
+      sprachaufnahme: sprachaufnahmen[0] ?? null,
     }
     const metadata = new ZipPassThrough(folder + 'artikel.json')
     zip.add(metadata)

@@ -116,7 +116,36 @@
   color: #fff;
 }
 .editor-photo button svg { padding: 5px; box-sizing: content-box; border-radius: 50%; background: rgba(18, 36, 28, .83); }
-.editor-card audio { width: 100%; min-width: 0; }
+.recording-list {
+  list-style: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid #dce4dc;
+}
+.recording-list li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+  gap: 8px;
+  align-items: center;
+  min-height: 53px;
+}
+.recording-list li + li { border-top: 1px solid #e9ede8; }
+.recording-list strong { font-size: .9375rem; font-weight: 600; }
+.recording-duration { max-width: 8em; color: #53695b; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.recording-list button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--editor-green);
+}
+.recording-play svg { box-sizing: content-box; border-radius: 50%; padding: 8px; background: #e8efe7; }
+.recording-list .recording-remove { color: #88483d; }
+.recording-list button:hover:not(:disabled) { background: #f5f7f3; }
 .editor-recording { color: #95473c; font-weight: 600; }
 .editor-error { padding: 14px 16px; background: #fff3ee; border: 1px solid #eac5b5; border-radius: 10px; color: #853927; overflow-wrap: anywhere; }
 @media (max-width: 480px) {

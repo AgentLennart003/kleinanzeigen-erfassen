@@ -4,18 +4,20 @@ Mit der iPhone-Web-App sammelst du Arbeitstitel, Fotos und Sprachnachrichten auf
 
 ## Auf dem iPhone installieren
 
-1. Öffne die HTTPS-Adresse der veröffentlichten App in Safari.
+1. Öffne die App in Safari. [Anzeigenerfassung starten](https://agentlennart003.github.io/kleinanzeigen-erfassen/)
 2. Tippe auf **Teilen → Zu Home-Bildschirm hinzufügen**. Je nach Safari-Layout findest du **Teilen** im Menü **Mehr**. Aktiviere **Als Web-App öffnen**, falls die Option erscheint, und tippe auf **Hinzufügen**. [Apple-Anleitung](https://support.apple.com/de-de/guide/iphone/iphea86e5236/ios)
-3. Starte die App über ihr neues Symbol einmal mit Internetverbindung. Sobald unten **Offline bereit** erscheint, kannst du sie auch im Flugmodus öffnen und Artikel erfassen.
+3. Starte die App über ihr neues Symbol einmal mit Internetverbindung, damit sie ihre Dateien für den Offline-Betrieb laden kann. Danach kannst du sie auch im Flugmodus öffnen. Für ein Update öffnest du sie online und schließt anschließend alle Fenster der App. Deine Artikel bleiben beim nächsten Start im selben Speicher.
 
 ## Erfassen und sichern
 
-1. Tippe auf **Anzeige erstellen**, gib den Arbeitstitel ein und ergänze nach Bedarf Fotos oder eine Sprachnachricht. Für die Sprachaufnahme erteilst du beim ersten Mal den Mikrofonzugriff. Mit **Artikel speichern** legst du den Artikel in der Sammlung ab.
-2. Öffne einen Arbeitstitel, um den Artikel zu bearbeiten oder zu löschen.
-3. Tippe auf **ZIP exportieren → ZIP teilen**. Wähle im Teilen-Menü **OneDrive** und den Zielordner. Dafür muss OneDrive auf dem iPhone eingerichtet sein. Alternativ wähle **ZIP herunterladen** und verschiebe die Datei mit **Dateien** nach OneDrive. OneDrive lässt sich unter **Durchsuchen → Mehr → Bearbeiten** als Speicherort aktivieren. [OneDrive in der Dateien-App einrichten](https://support.apple.com/de-de/102238)
-4. Öffne das ZIP am Ziel und prüfe den Inhalt. Bestätige die Sicherung in der App und tippe auf **Exportierte Artikel löschen**. Artikel, die du seit dem Erstellen des ZIPs geändert oder neu angelegt hast, bleiben erhalten.
+1. Tippe auf **Anzeige erstellen** und gib einen Arbeitstitel ein. Unter **Foto aufnehmen** kannst du jedes Bild wiederholen oder mit **Foto benutzen** übernehmen. Die Kamera bleibt für das nächste Bild offen. **Fertig** führt zum Artikel zurück. Alternativ stehen die Systemkamera und die Mehrfachauswahl unter **Aus Galerie** zur Verfügung.
+2. Mit **Aufnahme starten** und **Aufnahme beenden** fügst du eine Sprachnachricht hinzu. Wiederhole das für weitere Aufnahmen. Jede lässt sich einzeln anhören und nach Bestätigung entfernen. Tippe auf **Artikel speichern**. Zum Bearbeiten öffnest du den Arbeitstitel in der Liste.
+3. Wähle **Anzeigen exportieren → ZIP herunterladen**. Den Standardordner für Safari-Downloads wählst du auf dem iPhone unter **Einstellungen → Apps → Safari → Downloads**. iOS bestimmt die dort verfügbaren Speicherorte. [Safari-Downloadordner auswählen](https://support.apple.com/de-de/guide/iphone/iphb3100d149/ios)
+4. Verschiebe die ZIP-Datei in der Dateien-App nach OneDrive oder wähle bei **ZIP teilen** die eingerichtete OneDrive-App aus. Falls OneDrive in der Dateien-App fehlt, aktiviere den Speicherort unter **Durchsuchen → Mehr → Bearbeiten**. Öffne das ZIP am Ziel und prüfe den Inhalt. Erst mit der Bestätigung und **Exportierte Artikel löschen** entfernst du die gesicherten Artikel. Später bearbeitete oder neu erstellte Artikel bleiben erhalten. [OneDrive in der Dateien-App einrichten](https://support.apple.com/de-de/102238)
 
-Jeder Artikel hat im ZIP einen eigenen nummerierten Ordner. Darin liegen die Fotos, eine vorhandene Sprachaufnahme und die Datei `artikel.json` mit ID, Arbeitstitel, Erstellungsdatum und den zugehörigen Dateinamen.
+Jeder Artikel hat im ZIP einen eigenen nummerierten Ordner. Die `artikel.json` enthält ID, Arbeitstitel, Erstellungsdatum und die geordneten Dateinamen in `fotos` und `sprachaufnahmen`. Für ältere Auswertungen verweist `sprachaufnahme` auf die erste Aufnahme oder enthält `null`. Vorhandene Artikel aus der ersten App-Version lassen sich direkt öffnen und exportieren.
+
+**Weiterverarbeitung mit Codex.** Entpacke das ZIP auf dem Computer und öffne den entpackten Ordner als lokales Projekt in Codex. Ein möglicher Auftrag lautet „Erstelle je Artikel einen Anzeigenentwurf mit Titel und Beschreibung. Nutze die in artikel.json zugeordneten Fotos und Sprachaufnahmen. Kennzeichne fehlende Angaben.“ [Lokale Projekte in Codex](https://developers.openai.com/codex/app/)
 
 Gespeicherte Artikel liegen in IndexedDB. Verwende für deine Sammlung die installierte App oder ein normales Safari-Fenster. Private Sitzungen speichern Daten nur vorübergehend. Die App fordert, soweit verfügbar, dauerhaften Speicher an. Das Löschen der Websitedaten und Speicherknappheit können die Sammlung entfernen. Regelmäßige ZIP-Exporte sichern deine Arbeit unabhängig vom Gerät. [WebKit-Speicherverhalten](https://webkit.org/blog/14403/updates-to-storage-policy/)
 

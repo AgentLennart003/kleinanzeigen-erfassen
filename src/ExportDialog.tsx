@@ -70,13 +70,12 @@ export default function ExportDialog({ onClose, onCleaned }: {
       <div><strong>{archive.file.name}</strong><small>{archive.refs.length} Artikel · {new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 }).format(archive.file.size < 1_000_000 ? archive.file.size / 1000 : archive.file.size / 1_000_000)} {archive.file.size < 1_000_000 ? 'kB' : 'MB'}</small></div>
     </div>}
     {!archive && !error && <p role="status">ZIP-Datei wird erstellt …</p>}
-    {archive && !handedOff && <p>{sharesFiles ? 'Wähle OneDrive im Teilen-Menü oder lade die ZIP-Datei herunter.' : 'Lade die ZIP-Datei herunter. In der Dateien-App kannst du sie nach OneDrive verschieben.'}</p>}
     {handedOff && <p>Öffne die ZIP-Datei am Speicherort und prüfe, ob alle Artikel enthalten sind.</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {archive && <div className="dialog-actions">
-      {sharesFiles && <button className="primary" onClick={share} disabled={busy}><Icon name="share"/> ZIP teilen</button>}
-      <a className={sharesFiles || handedOff ? 'secondary' : 'primary'} href={url} download={archive.file.name}
+      <a className="primary" href={url} download={archive.file.name}
         onClick={() => { setError(''); setHandedOff(true) }}><Icon name="download"/> ZIP herunterladen</a>
+      {sharesFiles && <button className="secondary" onClick={share} disabled={busy}><Icon name="share"/> ZIP teilen</button>}
     </div>}
     {handedOff && <div className="cleanup">
       <label><input type="checkbox" checked={verified} onChange={event => setVerified(event.target.checked)} disabled={busy}/><span>Ich habe den Export geprüft und erfolgreich gesichert.</span></label>

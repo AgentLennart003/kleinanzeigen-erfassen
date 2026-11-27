@@ -11,7 +11,11 @@ describe('ZIP-Export', () => {
       title: '../Schränkchen: Weiß?',
       revision: 2,
       photos: [new Blob([bytes], { type: 'image/jpeg' }), new Blob(['P'], { type: 'image/png' })],
-      audio: new Blob(['Sprache'], { type: 'audio/mp4;codecs=mp4a.40.2' }),
+      recordings: [
+        { id: '1', blob: new Blob(['Sprache'], { type: 'audio/mp4;codecs=mp4a.40.2' }), durationSeconds: null },
+        { id: '2', blob: new Blob(['Mehr'], { type: 'audio/webm;codecs=opus' }), durationSeconds: 8 },
+        { id: '3', blob: new Blob(['Letzte'], { type: 'audio/mp4' }), durationSeconds: 2.3 },
+      ],
     }
     const second = { ...newArticle(), title: first.title, revision: 1 }
     const { file, refs } = await createExport([first, second])
@@ -20,7 +24,7 @@ describe('ZIP-Export', () => {
     expect(file.type).toBe('application/zip')
     const archive = unzipSync(new Uint8Array(await file.arrayBuffer()))
     const paths = Object.keys(archive)
-    expect(paths).toHaveLength(5)
+    expect(paths).toHaveLength(7)
     const manifests = paths.filter((path) => path.endsWith('/artikel.json')).sort()
     expect(manifests).toHaveLength(2)
     const [one, two] = manifests.map((path) => JSON.parse(strFromU8(archive[path])))
@@ -29,29 +33,36 @@ describe('ZIP-Export', () => {
       arbeitstitel: first.title,
       erstellungsdatum: first.createdAt,
       fotos: ['foto-01.jpg', 'foto-02.png'],
-      sprachaufnahme: 'sprachaufnahme.m4a',
+      sprachaufnahmen: ['sprachaufnahme-01.m4a', 'sprachaufnahme-02.webm', 'sprachaufnahme-03.m4a'],
+      sprachaufnahme: 'sprachaufnahme-01.m4a',
     })
-    expect(two).toMatchObject({ id: second.id, fotos: [], sprachaufnahme: null })
+    expect(two).toMatchObject({ id: second.id, fotos: [], sprachaufnahmen: [], sprachaufnahme: null })
     expect(paths.every((path) => path.split('/').length === 2 && !/[<>:"\\|?*]/.test(path))).toBe(true)
     const folder = manifests[0].split('/')[0] + '/'
     expect(Buffer.from(archive[folder + one.fotos[0]]).equals(Buffer.from(bytes))).toBe(true)
     expect(strFromU8(archive[folder + one.fotos[1]])).toBe('P')
     expect(strFromU8(archive[folder + one.sprachaufnahme])).toBe('Sprache')
+    expect(one.sprachaufnahmen.map((fileName: string) => strFromU8(archive[folder + fileName])))
+      .toEqual(['Sprache', 'Mehr', 'Letzte'])
   })
 
-  it('bindet Version, Arbeitstitel und Fotos beim Start des Exports', async () => {
+  it('bindet Version, Arbeitstitel, Fotos und die Sprachaufnahmen beim Start des Exports', async () => {
     const article = {
       ...newArticle(), title: 'Vorher', revision: 1,
       photos: [new Blob(['a'], { type: 'image/jpeg' })],
+      recordings: [{ id: 'clip', blob: new Blob(['ton'], { type: 'audio/mp4' }), durationSeconds: 2.5 }],
     }
     const work = createExport([article])
     article.title = 'Nachher'
     article.revision = 2
     article.photos.push(new Blob(['b'], { type: 'image/jpeg' }))
+    article.recordings[0].blob = new Blob(['ersetzt'], { type: 'audio/mp4' })
+    article.recordings.length = 0
     const { file, refs } = await work
     const archive = unzipSync(new Uint8Array(await file.arrayBuffer()))
     expect(refs[0].revision).toBe(1)
-    expect(Object.keys(archive)).toHaveLength(2)
+    expect(Object.keys(archive)).toHaveLength(3)
+    expect(strFromU8(archive['0001_Vorher/sprachaufnahme-01.m4a'])).toBe('ton')
     expect(JSON.parse(strFromU8(archive['0001_Vorher/artikel.json'])).arbeitstitel).toBe('Vorher')
   })
 

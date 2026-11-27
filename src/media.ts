@@ -9,25 +9,17 @@ export function photoDimensions(width: number, height: number) {
   };
 }
 
-export async function resizePhoto(file: File): Promise<Blob> {
-  // Use the browser's image decoder, including its handling of camera orientation.
-  const url = URL.createObjectURL(file);
+async function encodePhoto(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+  const dimensions = photoDimensions(width, height);
   const canvas = document.createElement('canvas');
   try {
-    const image = new Image();
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('Dieses Bildformat lässt sich nicht öffnen.'));
-      image.src = url;
-    });
-    const dimensions = photoDimensions(image.naturalWidth, image.naturalHeight);
     canvas.width = dimensions.width;
     canvas.height = dimensions.height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Das Foto konnte nicht verarbeitet werden.');
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (blob?.size) resolve(blob);
@@ -35,10 +27,28 @@ export async function resizePhoto(file: File): Promise<Blob> {
       }, 'image/jpeg', 0.86);
     });
   } finally {
-    URL.revokeObjectURL(url);
-    // Release backing storage after every photo, including within large selections.
     canvas.width = canvas.height = 0;
   }
+}
+
+export async function resizePhoto(file: File): Promise<Blob> {
+  // Use the browser's image decoder, including its handling of camera orientation.
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('Dieses Bildformat lässt sich nicht öffnen.'));
+      image.src = url;
+    });
+    return await encodePhoto(image, image.naturalWidth, image.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function captureFrame(video: HTMLVideoElement): Promise<Blob> {
+  return encodePhoto(video, video.videoWidth, video.videoHeight);
 }
 
 export type VoiceCapture = { stop: () => void };

@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { deleteArticle, saveArticle, type Article } from './data';
 import { Icon } from './Icons';
 import { resizePhoto, startVoiceCapture, type VoiceCapture } from './media';
+import Camera from './Camera';
+import RecordingList from './RecordingList';
+import { formatDuration } from './audioDuration';
 import './editor.css';
 
 type EditorProps = {
@@ -69,22 +72,25 @@ type RecordingState = 'idle' | 'requesting' | 'recording' | 'stopping';
 export default function Editor({ article, onClose, onSaved, onDeleted }: EditorProps) {
   const [title, setTitle] = useState(article.title);
   const [photos, setPhotos] = useState(article.photos);
-  const [audio, setAudio] = useState(article.audio);
+  const [recordings, setRecordings] = useState(article.recordings);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [seconds, setSeconds] = useState(0);
   const [photoProgress, setPhotoProgress] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const gallery = useRef<HTMLInputElement>(null);
-  const camera = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const recorder = useRef<VoiceCapture | null>(null);
+  const recordingStart = useRef<number | null>(null);
+  const recordingEnd = useRef<number | null>(null);
   const permission = useRef<AbortController | null>(null);
   const mounted = useRef(true);
-  const audioUrl = useObjectUrl(audio);
   const editing = article.revision > 0;
-  const mediaBusy = recordingState !== 'idle' || !!photoProgress;
-  const dirty = title !== article.title || audio !== article.audio || photos.length !== article.photos.length
+  const mediaBusy = recordingState !== 'idle' || !!photoProgress || cameraOpen;
+  const dirty = title !== article.title || recordings.length !== article.recordings.length
+    || recordings.some((clip, index) => clip.id !== article.recordings[index]?.id)
+    || photos.length !== article.photos.length
     || photos.some((photo, index) => article.photos[index] !== photo);
 
   useEffect(() => {
@@ -107,10 +113,15 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
 
   useEffect(() => {
     if (recordingState !== 'recording') return;
-    const started = Date.now();
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 250);
+    const started = recordingStart.current!;
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 250);
     return () => window.clearInterval(timer);
   }, [recordingState]);
+
+  const rememberDuration = useCallback((id: string, durationSeconds: number) => {
+    setRecordings(current => current.map(clip =>
+      clip.id === id && clip.durationSeconds === null ? { ...clip, durationSeconds } : clip));
+  }, []);
 
   function goBack() {
     if ((!dirty && !mediaBusy) || window.confirm('Ungespeicherte Änderungen verwerfen?')) onClose();
@@ -144,6 +155,8 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
     setError('');
     setSeconds(0);
     setRecordingState('requesting');
+    recordingStart.current = null;
+    recordingEnd.current = null;
     const controller = new AbortController();
     permission.current = controller;
     const finish = () => {
@@ -153,13 +166,18 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
     };
     try {
       const capture = await startVoiceCapture(controller.signal, blob => {
-        setAudio(blob);
+        if (controller.signal.aborted) return;
+        const start = recordingStart.current;
+        const durationSeconds = start === null ? null : Math.max(0, ((recordingEnd.current ?? performance.now()) - start) / 1000);
+        const clip = { id: crypto.randomUUID(), blob, durationSeconds };
+        setRecordings(current => [...current, clip]);
         finish();
       }, message => {
         setError(message);
         finish();
       });
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && permission.current === controller) {
+        recordingStart.current = performance.now();
         recorder.current = capture;
         setRecordingState('recording');
       }
@@ -176,6 +194,7 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
       permission.current = null;
       setRecordingState('idle');
     } else if (recorder.current) {
+      recordingEnd.current = performance.now();
       setRecordingState('stopping');
       recorder.current.stop();
     }
@@ -192,7 +211,7 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
     setWorking(true);
     setError('');
     try {
-      const saved = await saveArticle({ ...article, title: title.trim(), photos, audio });
+      const saved = await saveArticle({ ...article, title: title.trim(), photos, recordings });
       onSaved(saved);
     } catch (cause) {
       setError(errorMessage(cause, 'Speichern fehlgeschlagen. Prüfe den Gerätespeicher und versuche es erneut.'));
@@ -202,7 +221,7 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
   }
 
   async function removeArticle() {
-    if (!window.confirm(`„${article.title}“ mit allen Fotos und der Sprachaufnahme endgültig löschen?`)) return;
+    if (!window.confirm(`„${article.title}“ mit allen Fotos und Sprachaufnahmen endgültig löschen?`)) return;
     setWorking(true);
     setError('');
     try {
@@ -215,7 +234,6 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
     }
   }
 
-  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   return (
     <section className="article-editor" aria-labelledby="editor-heading">
       <button className="editor-back" type="button" onClick={goBack} disabled={working}>
@@ -242,33 +260,31 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
             </ul>
           )}
           <div className="editor-photo-actions">
-            <button type="button" className="editor-action" disabled={working || mediaBusy} onClick={() => camera.current?.click()}>
+            <button type="button" className="editor-action" disabled={working || mediaBusy} onClick={() => setCameraOpen(true)}>
               <Icon name="camera" size={21} /> Foto aufnehmen
             </button>
             <button type="button" className="editor-action" disabled={working || mediaBusy} onClick={() => gallery.current?.click()}>
               <Icon name="image" size={21} /> Aus Galerie
             </button>
           </div>
-          <input type="file" ref={camera} accept="image/*" capture="environment" hidden onChange={addPhotos} />
           <input type="file" ref={gallery} accept="image/*" multiple hidden onChange={addPhotos} />
           {photoProgress && <p className="editor-hint" role="status">{photoProgress}</p>}
         </section>
         <section className="editor-card" aria-labelledby="voice-heading">
-          <h2 id="voice-heading" className="editor-section-heading">Sprachnachricht</h2>
-          {audio && audioUrl && recordingState === 'idle' && (
-            <audio controls src={audioUrl} preload="metadata" aria-label="Sprachnachricht anhören" />
-          )}
+          <h2 id="voice-heading" className="editor-section-heading">Sprachnachrichten</h2>
+          {recordings.length > 0 && <RecordingList recordings={recordings} disabled={working || mediaBusy}
+            onRemove={id => setRecordings(current => current.filter(clip => clip.id !== id))}
+            onDuration={rememberDuration} onError={setError} />}
           {recordingState === 'idle' ? (
-            <button type="button" className="editor-action" onClick={startRecording} disabled={working || !!photoProgress}>
-              <Icon name={audio ? 'refresh' : 'mic'} size={21} />
-              {audio ? 'Neu aufnehmen' : 'Aufnahme starten'}
+            <button type="button" className="editor-action" onClick={startRecording} disabled={working || mediaBusy}>
+              <Icon name="mic" size={21} /> Aufnahme starten
             </button>
           ) : (
             <div className="editor-recording">
               <span role="status">
                 {recordingState === 'requesting' ? 'Mikrofon wird angefragt …' :
                   recordingState === 'stopping' ? 'Aufnahme wird verarbeitet …' :
-                    <>Aufnahme läuft <span aria-hidden="true">· {elapsed}</span></>}
+                    <>Aufnahme läuft <span aria-hidden="true">· {formatDuration(seconds)}</span></>}
               </span>
               <button type="button" className="editor-action" disabled={recordingState === 'stopping'} onClick={stopRecording}>
                 <Icon name={recordingState === 'requesting' ? 'close' : 'stop'} size={18} />
@@ -289,6 +305,7 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
           )}
         </div>
       </form>
+      {cameraOpen && <Camera onPhoto={photo => setPhotos(current => [...current, photo])} onClose={() => setCameraOpen(false)}/>}
     </section>
   );
 }

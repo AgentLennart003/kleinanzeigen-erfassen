@@ -1,16 +1,29 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { deleteArticle, deleteExportedArticles, listArticles, newArticle, saveArticle } from '../src/data'
+import { deleteArticle, deleteExportedArticles, getArticle, listArticleSummaries, listArticles, newArticle, saveArticle } from '../src/data'
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+function openVersion(version: number, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('anzeigenerfassung', version)
+    request.onupgradeneeded = () => upgrade?.(request.result)
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+function recording(id: string, content: string, durationSeconds = 3.5) {
+  return { id, blob: new Blob([content], { type: 'audio/mp4' }), durationSeconds }
+}
 
 describe('lokale Artikelspeicherung', () => {
   it('speichert Foto- und Audiodaten über getrennte Datenbankverbindungen hinweg', async () => {
     const article = newArticle()
     article.title = '  Hocker  '
     article.photos = [new Blob(['foto'], { type: 'image/jpeg' })]
-    article.audio = new Blob(['ton'], { type: 'audio/mp4' })
+    article.recordings = [recording('erster-clip', 'ton'), recording('zweiter-clip', 'ton 2', 12)]
     const saved = await saveArticle(article)
     expect(saved.revision).toBe(1)
     expect(article.revision).toBe(0)
@@ -18,13 +31,70 @@ describe('lokale Artikelspeicherung', () => {
     expect(read).toMatchObject({ title: 'Hocker', id: article.id, createdAt: article.createdAt })
     expect(await read.photos[0].text()).toBe('foto')
     expect(read.photos[0].type).toBe('image/jpeg')
-    expect(await read.audio?.text()).toBe('ton')
-    expect(read.audio?.type).toBe('audio/mp4')
+    expect(await Promise.all(read.recordings.map(clip => clip.blob.text()))).toEqual(['ton', 'ton 2'])
+    expect(read.recordings.map(clip => [clip.id, clip.durationSeconds, clip.blob.type])).toEqual([
+      ['erster-clip', 3.5, 'audio/mp4'], ['zweiter-clip', 12, 'audio/mp4'],
+    ])
 
-    await saveArticle({ ...read, title: 'Sitzhocker', photos: [], audio: null })
+    await saveArticle({ ...read, title: 'Sitzhocker', photos: [], recordings: [] })
     const [edited] = await listArticles()
-    expect(edited).toMatchObject({ title: 'Sitzhocker', photos: [], audio: null, revision: 2 })
+    expect(edited).toMatchObject({ title: 'Sitzhocker', photos: [], recordings: [], revision: 2 })
     expect(edited.createdAt).toBe(saved.createdAt)
+  })
+
+  it('übernimmt v1 mit Blobs, Byte-Ersatzformat und leerer Aufnahme ohne Datenverlust', async () => {
+    const oldDb = await openVersion(1, db => db.createObjectStore('artikel', { keyPath: 'id' }))
+    const fields = {
+      createdAt: '2025-05-02T08:45:00.000Z', updatedAt: '2025-06-02T12:15:00.000Z',
+      revision: 4, title: 'Bestandsartikel',
+    }
+    const nativeAudio = new Blob(['Klang'], { type: 'audio/mp4' })
+    const byteAudio = { data: await nativeAudio.arrayBuffer(), mime: nativeAudio.type }
+    const photo = new Blob(['Bild'], { type: 'image/jpeg' })
+    const bytePhoto = { data: await photo.arrayBuffer(), mime: photo.type }
+    await new Promise<void>((resolve, reject) => {
+      const tx = oldDb.transaction('artikel', 'readwrite')
+      const store = tx.objectStore('artikel')
+      store.put({ ...fields, id: 'native', photos: [photo], audio: nativeAudio })
+      store.put({ ...fields, id: 'bytes', photos: [bytePhoto], audio: byteAudio })
+      store.put({ ...fields, id: 'ohne', photos: [], audio: null })
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+    })
+    // This mimics how running v1 clients release their connection on upgrade.
+    oldDb.onversionchange = () => oldDb.close()
+    expect(await listArticleSummaries()).toHaveLength(3)
+    expect(await (await getArticle('bytes'))!.recordings[0].blob.text()).toBe('Klang')
+    const migrated = await listArticles()
+    expect(migrated).toHaveLength(3)
+    for (const article of migrated) {
+      expect(article).toMatchObject(fields)
+      expect(article).not.toHaveProperty('audio')
+      if (article.id === 'ohne') {
+        expect(article.recordings).toEqual([])
+      } else {
+        expect(article.recordings).toHaveLength(1)
+        expect(article.recordings[0]).toMatchObject({ durationSeconds: null })
+        expect(article.recordings[0].blob.type).toBe('audio/mp4')
+        expect(await article.recordings[0].blob.text()).toBe('Klang')
+        expect(article.photos[0].type).toBe('image/jpeg')
+        expect(await article.photos[0].text()).toBe('Bild')
+      }
+    }
+    expect((await listArticles()).map(article => article.recordings[0]?.id))
+      .toEqual(migrated.map(article => article.recordings[0]?.id))
+    await expect(openVersion(1)).rejects.toMatchObject({ name: 'VersionError' })
+
+    const previous = migrated.find(article => article.id === 'bytes')!
+    await saveArticle({ ...previous, recordings: [...previous.recordings, recording('mehr', 'Zusatz')] })
+    const changed = (await listArticles()).find(article => article.id === previous.id)!
+    expect(changed).toMatchObject({ revision: 5, createdAt: fields.createdAt })
+    expect(await Promise.all(changed.recordings.map(clip => clip.blob.text()))).toEqual(['Klang', 'Zusatz'])
+    expect(await deleteArticle(previous)).toBe(false)
+    await saveArticle({ ...changed, recordings: [changed.recordings[1]] })
+    const afterRemoval = (await listArticles()).find(article => article.id === previous.id)!
+    expect(afterRemoval.recordings.map(clip => clip.id)).toEqual(['mehr'])
+    expect(await afterRemoval.photos[0].text()).toBe('Bild')
   })
 
   it('speichert nur Artikel mit Arbeitstitel und liefert neuere Artikel zuerst', async () => {
@@ -32,6 +102,22 @@ describe('lokale Artikelspeicherung', () => {
     const earlier = await saveArticle({ ...newArticle(), title: 'Eins', createdAt: '2026-01-01T14:00:00Z' })
     const later = await saveArticle({ ...newArticle(), title: 'Zwei', createdAt: '2026-01-02T14:00:00Z' })
     expect((await listArticles()).map(({ id }) => id)).toEqual([later.id, earlier.id])
+  })
+
+  it('liest für die Übersicht ausschließlich Indexschlüssel und öffnet gezielt einen Artikel', async () => {
+    const earlier = await saveArticle({ ...newArticle(), title: 'Eins', createdAt: '2026-01-01T00:00:00Z' })
+    const later = await saveArticle({ ...newArticle(), title: 'Zwei', createdAt: '2026-01-04T00:00:00Z' })
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll')
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get')
+    expect(await listArticleSummaries()).toEqual([{ id: later.id, title: 'Zwei' }, { id: earlier.id, title: 'Eins' }])
+    expect(getAll).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalled()
+    expect((await getArticle(later.id))?.title).toBe('Zwei')
+    expect(await getArticle('gelöscht')).toBeUndefined()
+    expect(get.mock.calls).toEqual([[later.id], ['gelöscht']])
+    await saveArticle({ ...earlier, title: 'Umbenannt' })
+    await deleteArticle(later)
+    expect(await listArticleSummaries()).toEqual([{ id: earlier.id, title: 'Umbenannt' }])
   })
 
   it('verhindert verlorene Änderungen bei gleichzeitigem Speichern', async () => {
@@ -68,7 +154,8 @@ describe('lokale Artikelspeicherung', () => {
     const originalPut = IDBObjectStore.prototype.put
     let failedBlobWrites = 0
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
-      if (value.photos.some((photo: unknown) => photo instanceof Blob)) {
+      if (value.photos.some((photo: unknown) => photo instanceof Blob)
+        || value.recordings.some((clip: { blob: unknown }) => clip.blob instanceof Blob)) {
         failedBlobWrites++
         throw new DOMException('Error preparing Blob/File data', 'UnknownError')
       }
@@ -77,7 +164,7 @@ describe('lokale Artikelspeicherung', () => {
     const saved = await saveArticle({
       ...newArticle(), title: 'Mit Ersatzformat',
       photos: [new Blob(['weiß'], { type: 'image/jpeg' })],
-      audio: new Blob(['Ton'], { type: 'audio/mp4' }),
+      recordings: [recording('eins', 'Ton', 4), recording('zwei', 'Nächster Ton', 7)],
     })
     expect(failedBlobWrites).toBe(1)
     const articles = await listArticles()
@@ -88,8 +175,9 @@ describe('lokale Artikelspeicherung', () => {
     expect(failedBlobWrites).toBe(1)
     expect(updated.photos[0].type).toBe('image/jpeg')
     expect(await updated.photos[0].text()).toBe('weiß')
-    expect(updated.audio?.type).toBe('audio/mp4')
-    expect(await updated.audio?.text()).toBe('Ton')
+    expect(updated.recordings.map(clip => clip.blob.type)).toEqual(['audio/mp4', 'audio/mp4'])
+    expect(updated.recordings.map(clip => clip.durationSeconds)).toEqual([4, 7])
+    expect(await Promise.all(updated.recordings.map(clip => clip.blob.text()))).toEqual(['Ton', 'Nächster Ton'])
     expect(await deleteArticle(updated)).toBe(true)
   })
 })

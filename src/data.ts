@@ -1,3 +1,9 @@
+export interface VoiceRecording {
+  id: string
+  blob: Blob
+  durationSeconds: number | null
+}
+
 export interface Article {
   id: string
   title: string
@@ -5,20 +11,30 @@ export interface Article {
   updatedAt: string
   revision: number
   photos: Blob[]
-  audio: Blob | null
+  recordings: VoiceRecording[]
 }
 
 export type ArticleRef = Pick<Article, 'id' | 'revision'>
+export type ArticleSummary = Pick<Article, 'id' | 'title'>
 
 type StoredMedia = Blob | { mime: string; data: ArrayBuffer }
-type StoredArticle = Omit<Article, 'photos' | 'audio'> & { photos: StoredMedia[]; audio: StoredMedia | null }
+type StoredRecording = Omit<VoiceRecording, 'blob'> & { blob: StoredMedia }
+type StoredArticle = Omit<Article, 'photos' | 'recordings'> & { photos: StoredMedia[]; recordings: StoredRecording[] }
+type ReadableArticle = Omit<StoredArticle, 'recordings'> & { recordings?: StoredRecording[]; audio?: StoredMedia | null }
 
 function readMedia(media: StoredMedia): Blob {
   return 'mime' in media ? new Blob([media.data], { type: media.mime }) : media
 }
 
-function readArticle(article: StoredArticle): Article {
-  return { ...article, photos: article.photos.map(readMedia), audio: article.audio ? readMedia(article.audio) : null }
+function readArticle({ photos, audio, recordings, ...fields }: ReadableArticle): Article {
+  // V1 did not store a duration. A stable ID also identifies its recording
+  // across separate reads before the article's first edit in this version.
+  const clips = recordings ?? (audio ? [{ id: fields.id + '-audio', blob: audio, durationSeconds: null }] : [])
+  return {
+    ...fields,
+    photos: photos.map(readMedia),
+    recordings: clips.map(clip => ({ ...clip, blob: readMedia(clip.blob) })),
+  }
 }
 
 async function storeAsBytes(article: Article): Promise<StoredArticle> {
@@ -28,11 +44,14 @@ async function storeAsBytes(article: Article): Promise<StoredArticle> {
   // Finish all Blob reads before opening the IndexedDB transaction.
   const photos = []
   for (const photo of article.photos) photos.push(await encode(photo))
-  return { ...article, photos, audio: article.audio ? await encode(article.audio) : null }
+  const recordings = []
+  for (const clip of article.recordings) recordings.push({ ...clip, blob: await encode(clip.blob) })
+  return { ...article, photos, recordings }
 }
 
 const databaseName = 'anzeigenerfassung'
 const storeName = 'artikel'
+const summaryIndex = 'erstellt-id-titel'
 
 export function newArticle(): Article {
   const now = new Date().toISOString()
@@ -43,7 +62,7 @@ export function newArticle(): Article {
     updatedAt: now,
     revision: 0,
     photos: [],
-    audio: null,
+    recordings: [],
   }
 }
 
@@ -53,10 +72,14 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('Dieser Browser stellt keinen lokalen Artikelspeicher bereit.'))
       return
     }
-    const request = indexedDB.open(databaseName, 1)
+    // A v1 window cannot reopen v2 and overwrite multiple recordings with
+    // its single audio field. Existing media stay in place until edited.
+    const request = indexedDB.open(databaseName, 2)
     let blocked = false
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(storeName, { keyPath: 'id' })
+    request.onupgradeneeded = event => {
+      const store = event.oldVersion === 0 ? request.result.createObjectStore(storeName, { keyPath: 'id' })
+        : request.transaction!.objectStore(storeName)
+      store.createIndex(summaryIndex, ['createdAt', 'id', 'title'])
     }
     request.onblocked = () => {
       blocked = true
@@ -107,11 +130,37 @@ async function transaction<T>(
 }
 
 export async function listArticles(): Promise<Article[]> {
-  const articles = await transaction<StoredArticle[]>('readonly', (store, result) => {
+  const articles = await transaction<ReadableArticle[]>('readonly', (store, result) => {
     const request = store.getAll()
     request.onsuccess = () => result(request.result)
   })
   return articles.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(readArticle)
+}
+
+export function listArticleSummaries(): Promise<ArticleSummary[]> {
+  return transaction('readonly', (store, result) => {
+    const summaries: ArticleSummary[] = []
+    // openKeyCursor exposes just the index key, even for old byte-backed media.
+    const request = store.index(summaryIndex).openKeyCursor(null, 'prev')
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) {
+        result(summaries)
+        return
+      }
+      const [, id, title] = cursor.key as [string, string, string]
+      summaries.push({ id, title })
+      cursor.continue()
+    }
+  })
+}
+
+export async function getArticle(id: string): Promise<Article | undefined> {
+  const article = await transaction<ReadableArticle | undefined>('readonly', (store, result) => {
+    const request = store.get(id)
+    request.onsuccess = () => result(request.result)
+  })
+  return article ? readArticle(article) : undefined
 }
 
 let persistenceRequested = false
@@ -130,7 +179,7 @@ function writeArticle(candidate: StoredArticle): Promise<StoredArticle> {
   return transaction<StoredArticle>('readwrite', (store, result, fail) => {
     const request = store.get(candidate.id)
     request.onsuccess = () => {
-      const current: StoredArticle | undefined = request.result
+      const current: ReadableArticle | undefined = request.result
       if (candidate.revision !== (current?.revision ?? 0)) {
         fail(new Error('Dieser Artikel wurde inzwischen geändert oder gelöscht. Bitte öffne ihn erneut.'))
         return
@@ -159,7 +208,7 @@ let useByteStorage = false
 export async function saveArticle(article: Article): Promise<Article> {
   const title = article.title.trim()
   if (!title) throw new Error('Bitte gib einen Arbeitstitel ein.')
-  const candidate = { ...article, title, photos: [...article.photos] }
+  const candidate = { ...article, title, photos: [...article.photos], recordings: article.recordings.map(clip => ({ ...clip })) }
   let saved: StoredArticle
   if (useByteStorage) {
     saved = await writeArticle(await storeAsBytes(candidate))
@@ -167,14 +216,14 @@ export async function saveArticle(article: Article): Promise<Article> {
     try {
       saved = await writeArticle(candidate)
     } catch (error) {
-      const mediaPresent = candidate.photos.length > 0 || candidate.audio !== null
+      const mediaPresent = candidate.photos.length > 0 || candidate.recordings.length > 0
       if (!mediaPresent || !(error instanceof Error) || !['UnknownError', 'DataCloneError'].includes(error.name)) throw error
       saved = await writeArticle(await storeAsBytes(candidate))
       useByteStorage = true
     }
   }
   void requestPersistentStorage()
-  return { ...saved, photos: candidate.photos, audio: candidate.audio }
+  return { ...saved, photos: candidate.photos, recordings: candidate.recordings }
 }
 
 export function deleteExportedArticles(refs: ArticleRef[]): Promise<number> {
@@ -185,7 +234,7 @@ export function deleteExportedArticles(refs: ArticleRef[]): Promise<number> {
     for (const [id, revision] of versions) {
       const request = store.get(id)
       request.onsuccess = () => {
-        const article: Article | undefined = request.result
+        const article: ReadableArticle | undefined = request.result
         if (article && article.revision === revision) {
           store.delete(id)
           result(++deleted)
