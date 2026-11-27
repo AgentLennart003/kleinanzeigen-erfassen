@@ -7,6 +7,7 @@ export interface VoiceRecording {
 export interface Article {
   id: string
   title: string
+  notes: string
   createdAt: string
   updatedAt: string
   revision: number
@@ -20,18 +21,23 @@ export type ArticleSummary = Pick<Article, 'id' | 'title'>
 type StoredMedia = Blob | { mime: string; data: ArrayBuffer }
 type StoredRecording = Omit<VoiceRecording, 'blob'> & { blob: StoredMedia }
 type StoredArticle = Omit<Article, 'photos' | 'recordings'> & { photos: StoredMedia[]; recordings: StoredRecording[] }
-type ReadableArticle = Omit<StoredArticle, 'recordings'> & { recordings?: StoredRecording[]; audio?: StoredMedia | null }
+type ReadableArticle = Omit<StoredArticle, 'notes' | 'recordings'> & {
+  notes?: string
+  recordings?: StoredRecording[]
+  audio?: StoredMedia | null
+}
 
 function readMedia(media: StoredMedia): Blob {
   return 'mime' in media ? new Blob([media.data], { type: media.mime }) : media
 }
 
-function readArticle({ photos, audio, recordings, ...fields }: ReadableArticle): Article {
+function readArticle({ photos, audio, recordings, notes = '', ...fields }: ReadableArticle): Article {
   // V1 did not store a duration. A stable ID also identifies its recording
   // across separate reads before the article's first edit in this version.
   const clips = recordings ?? (audio ? [{ id: fields.id + '-audio', blob: audio, durationSeconds: null }] : [])
   return {
     ...fields,
+    notes,
     photos: photos.map(readMedia),
     recordings: clips.map(clip => ({ ...clip, blob: readMedia(clip.blob) })),
   }
@@ -58,6 +64,7 @@ export function newArticle(): Article {
   return {
     id: crypto.randomUUID(),
     title: '',
+    notes: '',
     createdAt: now,
     updatedAt: now,
     revision: 0,
@@ -72,11 +79,12 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('Dieser Browser stellt keinen lokalen Artikelspeicher bereit.'))
       return
     }
-    // A v1 window cannot reopen v2 and overwrite multiple recordings with
-    // its single audio field. Existing media stay in place until edited.
-    const request = indexedDB.open(databaseName, 2)
+    // Older clients omit newer fields from their exports and can then delete the articles.
+    const request = indexedDB.open(databaseName, 3)
     let blocked = false
     request.onupgradeneeded = event => {
+      // v2 already has the summary index. Notes need no record migration.
+      if (event.oldVersion >= 2) return
       const store = event.oldVersion === 0 ? request.result.createObjectStore(storeName, { keyPath: 'id' })
         : request.transaction!.objectStore(storeName)
       store.createIndex(summaryIndex, ['createdAt', 'id', 'title'])

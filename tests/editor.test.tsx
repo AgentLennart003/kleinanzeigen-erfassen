@@ -16,7 +16,7 @@ vi.mock('../src/audioDuration', async importOriginal => ({
 let host: HTMLDivElement;
 let root: Root;
 const original: Article = {
-  id: 'artikel-1', revision: 1, title: 'Lampe', createdAt: '2026-01-01T00:00:00Z',
+  id: 'artikel-1', revision: 1, title: 'Lampe', notes: '', createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z', photos: [], recordings: [],
 };
 beforeEach(() => {
@@ -68,6 +68,26 @@ it('behält Formularwerte nach einem Speicherfehler für einen erneuten Versuch'
   await click('Artikel speichern');
   expect(saveArticle).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Teekanne', revision: 0 }));
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Teekanne', revision: 1 }));
+});
+
+it('öffnet gespeicherte Notizen und schützt ungespeicherte Änderungen am Textfeld', async () => {
+  const { onClose } = await open({ ...original, notes: 'Bisherige Notiz' });
+  const field = host.querySelector<HTMLTextAreaElement>('#article-notes')!;
+  expect(field.labels?.[0].textContent).toBe('Zusätzliche Informationen');
+  expect(field.required).toBe(false);
+  expect(field.value).toBe('Bisherige Notiz');
+  const notes = 'Produktlinks\nhttps://example.org/1\nhttps://example.org/2';
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, notes);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await click('Zur Übersicht');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(field.value).toBe(notes);
+  vi.mocked(saveArticle).mockResolvedValueOnce({ ...original, notes });
+  await click('Artikel speichern');
+  expect(saveArticle).toHaveBeenCalledWith(expect.objectContaining({ notes }));
 });
 
 it('behält lesbare Fotos aus einer gemischten Auswahl und zeigt fehlgeschlagene Dateinamen', async () => {

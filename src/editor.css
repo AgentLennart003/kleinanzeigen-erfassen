@@ -6,7 +6,7 @@
   padding: 20px 0 max(44px, env(safe-area-inset-bottom));
   color: var(--editor-ink);
 }
-.article-editor button, .article-editor input { font: inherit; }
+.article-editor button, .article-editor input, .article-editor textarea { font: inherit; }
 .article-editor button { cursor: pointer; }
 .article-editor button:disabled { opacity: .48; cursor: default; }
 .article-editor :focus-visible { outline: 3px solid #6a9c78; outline-offset: 3px; }
@@ -58,7 +58,7 @@
 }
 .editor-section-title span, .article-editor .editor-hint { color: #53695b; font-size: .875rem; }
 .article-editor .editor-hint { margin: 0; }
-.article-editor .editor-title-input {
+.article-editor .editor-title-input, .article-editor .editor-notes {
   box-sizing: border-box;
   width: 100%;
   min-height: 48px;
@@ -69,6 +69,7 @@
   border-radius: 10px;
   font-size: 1rem;
 }
+.editor-notes { resize: vertical; }
 .editor-title-input::placeholder { color: #6e7e72; }
 .editor-photo-actions, .editor-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .article-editor .editor-action, .article-editor .editor-save {

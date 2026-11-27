@@ -9,6 +9,7 @@ describe('ZIP-Export', () => {
     const first = {
       ...newArticle(),
       title: '../Schränkchen: Weiß?',
+      notes: 'Maße & Zubehör\nhttps://example.org/modell?a=1&b=2\nhttps://example.org/zubehör',
       revision: 2,
       photos: [new Blob([bytes], { type: 'image/jpeg' }), new Blob(['P'], { type: 'image/png' })],
       recordings: [
@@ -31,12 +32,13 @@ describe('ZIP-Export', () => {
     expect(one).toEqual({
       id: first.id,
       arbeitstitel: first.title,
+      notizen: first.notes,
       erstellungsdatum: first.createdAt,
       fotos: ['foto-01.jpg', 'foto-02.png'],
       sprachaufnahmen: ['sprachaufnahme-01.m4a', 'sprachaufnahme-02.webm', 'sprachaufnahme-03.m4a'],
       sprachaufnahme: 'sprachaufnahme-01.m4a',
     })
-    expect(two).toMatchObject({ id: second.id, fotos: [], sprachaufnahmen: [], sprachaufnahme: null })
+    expect(two).toMatchObject({ id: second.id, notizen: '', fotos: [], sprachaufnahmen: [], sprachaufnahme: null })
     expect(paths.every((path) => path.split('/').length === 2 && !/[<>:"\\|?*]/.test(path))).toBe(true)
     const folder = manifests[0].split('/')[0] + '/'
     expect(Buffer.from(archive[folder + one.fotos[0]]).equals(Buffer.from(bytes))).toBe(true)

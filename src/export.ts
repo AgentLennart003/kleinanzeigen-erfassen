@@ -97,6 +97,7 @@ export async function createExport(articles: readonly Article[]): Promise<Articl
     const manifest = {
       id: article.id,
       arbeitstitel: article.title,
+      notizen: article.notes,
       erstellungsdatum: article.createdAt,
       fotos,
       sprachaufnahmen,

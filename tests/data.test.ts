@@ -68,7 +68,7 @@ describe('lokale Artikelspeicherung', () => {
     const migrated = await listArticles()
     expect(migrated).toHaveLength(3)
     for (const article of migrated) {
-      expect(article).toMatchObject(fields)
+      expect(article).toMatchObject({ ...fields, notes: '' })
       expect(article).not.toHaveProperty('audio')
       if (article.id === 'ohne') {
         expect(article.recordings).toEqual([])
@@ -95,6 +95,37 @@ describe('lokale Artikelspeicherung', () => {
     const afterRemoval = (await listArticles()).find(article => article.id === previous.id)!
     expect(afterRemoval.recordings.map(clip => clip.id)).toEqual(['mehr'])
     expect(await afterRemoval.photos[0].text()).toBe('Bild')
+  })
+
+  it('öffnet v2-Daten und ergänzt Notizen ohne Verlust von Fotos oder Aufnahmen', async () => {
+    const db = await openVersion(2, db => {
+      db.createObjectStore('artikel', { keyPath: 'id' }).createIndex('erstellt-id-titel', ['createdAt', 'id', 'title'])
+    })
+    const old = {
+      id: 'v2', title: 'Schreibtisch', createdAt: '2026-02-14T12:00:00Z', updatedAt: '2026-02-15T09:00:00Z',
+      revision: 4, photos: [new Blob(['Foto'])], recordings: [recording('a', 'Eins'), recording('b', 'Zwei')],
+    }
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('artikel', 'readwrite')
+      tx.objectStore('artikel').add(old)
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+    })
+    db.close()
+
+    const article = (await getArticle(old.id))!
+    expect(article).toMatchObject({ updatedAt: old.updatedAt, revision: 4, notes: '' })
+    expect(await listArticleSummaries()).toEqual([{ id: old.id, title: old.title }])
+    const notes = '  Maße: 80 × 60 cm\nhttps://example.org/a?x=1&y=2\nhttps://example.org/b  '
+    await saveArticle({ ...article, notes })
+    const edited = (await getArticle(old.id))!
+    expect(edited).toMatchObject({ title: old.title, createdAt: old.createdAt, revision: 5, notes })
+    expect(await edited.photos[0].text()).toBe('Foto')
+    expect(await Promise.all(edited.recordings.map(clip => clip.blob.text()))).toEqual(['Eins', 'Zwei'])
+    expect(edited.recordings.map(clip => clip.id)).toEqual(['a', 'b'])
+    await expect(openVersion(2)).rejects.toMatchObject({ name: 'VersionError' })
+    await saveArticle({ ...edited, notes: '' })
+    expect((await getArticle(old.id))?.notes).toBe('')
   })
 
   it('speichert nur Artikel mit Arbeitstitel und liefert neuere Artikel zuerst', async () => {

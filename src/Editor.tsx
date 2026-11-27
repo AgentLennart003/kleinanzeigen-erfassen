@@ -71,6 +71,7 @@ type RecordingState = 'idle' | 'requesting' | 'recording' | 'stopping';
 
 export default function Editor({ article, onClose, onSaved, onDeleted }: EditorProps) {
   const [title, setTitle] = useState(article.title);
+  const [notes, setNotes] = useState(article.notes);
   const [photos, setPhotos] = useState(article.photos);
   const [recordings, setRecordings] = useState(article.recordings);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -88,7 +89,8 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
   const mounted = useRef(true);
   const editing = article.revision > 0;
   const mediaBusy = recordingState !== 'idle' || !!photoProgress || cameraOpen;
-  const dirty = title !== article.title || recordings.length !== article.recordings.length
+  const dirty = title !== article.title || notes !== article.notes
+    || recordings.length !== article.recordings.length
     || recordings.some((clip, index) => clip.id !== article.recordings[index]?.id)
     || photos.length !== article.photos.length
     || photos.some((photo, index) => article.photos[index] !== photo);
@@ -211,7 +213,7 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
     setWorking(true);
     setError('');
     try {
-      const saved = await saveArticle({ ...article, title: title.trim(), photos, recordings });
+      const saved = await saveArticle({ ...article, title: title.trim(), notes, photos, recordings });
       onSaved(saved);
     } catch (cause) {
       setError(errorMessage(cause, 'Speichern fehlgeschlagen. Prüfe den Gerätespeicher und versuche es erneut.'));
@@ -292,6 +294,11 @@ export default function Editor({ article, onClose, onSaved, onDeleted }: EditorP
               </button>
             </div>
           )}
+        </section>
+        <section className="editor-card">
+          <label htmlFor="article-notes" className="editor-section-heading">Zusätzliche Informationen</label>
+          <textarea id="article-notes" className="editor-notes" rows={4} value={notes}
+            onChange={event => setNotes(event.target.value)} disabled={working} />
         </section>
         {error && <div className="editor-error" role="alert">{error}</div>}
         <div className="editor-footer">
